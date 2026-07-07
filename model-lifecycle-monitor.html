@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Model Lifecycle Monitor — Drift Detection &amp; Governance</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Lora:ital@0;1&display=swap');
+
+  /* ============================================================
+     DARK MODE (DEFAULT) — tokens verbatim from the deployed Policy
+     Gate index.html :root block. Watch tokens added for the drift
+     band (house amber). Only typography is newly adopted.
+     ============================================================ */
+  :root{
+    --bg:#0a0f1e;
+    --panel:#111827;
+    --panel-alt:#0d1424;
+    --border:rgba(255,255,255,0.08);
+    --border-soft:rgba(255,255,255,0.05);
+    --text:#f1f5f9;
+    --text-dim:#94a3b8;
+    --amber:#FBBF24;
+    --amber-soft:rgba(251,191,36,0.14);
+    --amber-line:rgba(251,191,36,0.55);
+    --green:#34D399;
+    --green-soft:rgba(52,211,153,0.14);
+    --red:#F87171;
+    --red-soft:rgba(248,113,113,0.14);
+    --radius:11px;
+
+    --state-active:var(--amber);  --state-active-text:var(--amber);  --state-active-soft:var(--amber-soft);
+    --state-clear:var(--green);   --state-clear-text:var(--green);   --state-clear-soft:var(--green-soft);
+    --state-watch:var(--amber);   --state-watch-text:var(--amber);   --state-watch-soft:var(--amber-soft);
+    --state-breach:var(--red);    --state-breach-text:var(--red);    --state-breach-soft:var(--red-soft);
+    --focus:var(--amber);
+
+    --hm-stable:rgba(52,211,153,0.28);
+    --hm-watch:rgba(251,191,36,0.44);
+    --hm-breach:rgba(248,113,113,0.60);
+    --hm-empty:var(--panel-alt);
+    --hm-cue:rgba(255,255,255,0.85);
+
+    --sans:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+    --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --serif:'Lora',Georgia,serif;
+  }
+
+  /* ============================================================
+     LIGHT MODE — 21st.dev tokens with AA nudges. Colors only.
+     ============================================================ */
+  .light{
+    --bg:#fdfdfd;
+    --panel:#fdfdfd;
+    --panel-alt:#f5f5f5;
+    --border:#e7e7ee;
+    --border-soft:#eeeef2;
+    --text:#000000;
+    --text-dim:#6e6e6e;          /* darkened from #878787 for AA body text */
+
+    --amber:#7F956A;
+    --amber-soft:rgba(127,149,106,0.16);
+    --amber-line:rgba(127,149,106,0.55);
+    --green:#408a0f;
+    --green-soft:rgba(64,138,15,0.12);
+    --red:#b3191f;
+    --red-soft:rgba(179,25,31,0.10);
+
+    --state-active:#7F956A;  --state-active-text:#495940;  --state-active-soft:rgba(127,149,106,0.16);
+    --state-clear:#408a0f;   --state-clear-text:#367a0c;   --state-clear-soft:rgba(64,138,15,0.12);
+    --state-watch:#FFDA1A;   --state-watch-text:#705d00;   --state-watch-soft:rgba(255,218,26,0.30);
+    --state-breach:#b3191f;  --state-breach-text:#b3191f;  --state-breach-soft:rgba(179,25,31,0.10);
+    --focus:#495940;
+
+    --hm-stable:rgba(64,138,15,0.22);
+    --hm-watch:rgba(255,218,26,0.62);
+    --hm-breach:rgba(179,25,31,0.32);
+    --hm-empty:#efefef;
+    --hm-cue:rgba(0,0,0,0.72);
+  }
+
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{background:var(--bg);color:var(--text);font-family:var(--sans);min-height:100vh;-webkit-font-smoothing:antialiased;}
+  :focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px;}
+  .mono{font-family:var(--mono);font-variant-numeric:tabular-nums;}
+  .app{max-width:1240px;margin:0 auto;padding:44px 22px 70px;}
+
+  /* Header */
+  .topbar{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;}
+  .eyebrow{font-size:11.5px;letter-spacing:0.16em;color:var(--state-active-text);text-transform:uppercase;
+    display:flex;align-items:center;gap:9px;margin-bottom:16px;font-weight:600;}
+  .eyebrow::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--state-active);}
+  h1{font-weight:700;font-size:clamp(30px,4.4vw,44px);line-height:1.08;margin:0 0 14px;letter-spacing:-0.025em;}
+  .subtitle{font-size:15px;line-height:1.65;color:var(--text-dim);max-width:760px;margin:0 0 26px;}
+  .theme-toggle{flex-shrink:0;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);
+    color:var(--text);font-family:var(--sans);font-size:13px;font-weight:600;padding:10px 15px;cursor:pointer;
+    min-height:44px;display:flex;align-items:center;gap:8px;transition:border-color .15s ease;}
+  .theme-toggle:hover{border-color:var(--amber-line);}
+  .theme-toggle .dot{width:9px;height:9px;border-radius:50%;background:var(--amber);}
+
+  /* Controls */
+  .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px;}
+  .btn{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);
+    font-family:var(--sans);font-size:13.5px;padding:11px 16px;cursor:pointer;min-height:44px;
+    transition:border-color .15s ease,background .15s ease;}
+  .btn:hover{border-color:var(--amber-line);}
+  .btn.primary{background:var(--amber);border-color:var(--amber);color:#1a1300;font-weight:600;}
+  .light .btn.primary{color:#141a0f;}
+  .btn.primary:hover{filter:brightness(1.06);}
+  .btn:disabled{opacity:0.4;cursor:not-allowed;}
+  select.filter-select{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);
+    font-family:var(--sans);font-size:13.5px;padding:11px 12px;min-height:44px;}
+  .scrub-wrap{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--border);
+    border-radius:var(--radius);padding:6px 14px;min-height:44px;}
+  .scrub-wrap label{font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:var(--text-dim);}
+  input[type=range]{accent-color:var(--state-active);width:150px;}
+
+  .story{font-size:13px;line-height:1.55;color:var(--text-dim);background:var(--panel-alt);border:1px solid var(--border-soft);
+    border-left:3px solid var(--state-active);border-radius:8px;padding:11px 14px;margin-bottom:26px;display:none;}
+  .light .story{background:var(--panel-alt);}
+  .story.show{display:block;}
+  .story .sname{color:var(--text);font-weight:600;}
+
+  h2{font-size:12px;letter-spacing:0.12em;color:var(--text-dim);text-transform:uppercase;font-weight:600;margin:0 0 12px;}
+
+  /* Lifecycle rail */
+  .rail-wrap{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:20px 18px;
+    margin-bottom:24px;overflow-x:auto;}
+  .rail{display:flex;align-items:flex-start;min-width:720px;}
+  .rail-node{flex:1;display:flex;flex-direction:column;align-items:center;text-align:center;position:relative;padding:0 4px;}
+  .rail-node:not(:last-child)::after{content:'';position:absolute;top:12px;left:calc(50% + 16px);right:calc(-50% + 16px);
+    height:2px;background:var(--border);}
+  .rail-node.lead:not(:last-child)::after{background:var(--state-active);}
+  .rn-dot{width:26px;height:26px;border-radius:50%;background:var(--panel-alt);border:2px solid var(--border);
+    display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:11px;color:var(--text-dim);
+    position:relative;z-index:1;transition:all .3s ease;}
+  .rail-node.visited .rn-dot{border-color:var(--state-active);background:var(--state-active-soft);color:var(--state-active-text);}
+  .rail-node.tone-clear.visited .rn-dot{border-color:var(--state-clear);background:var(--state-clear-soft);color:var(--state-clear-text);}
+  .rail-node.tone-watch.visited .rn-dot{border-color:var(--state-watch);background:var(--state-watch-soft);color:var(--state-watch-text);}
+  .rail-node.tone-breach.visited .rn-dot{border-color:var(--state-breach);background:var(--state-breach-soft);color:var(--state-breach-text);}
+  .rail-node.current .rn-dot{box-shadow:0 0 0 4px var(--state-active-soft);transform:scale(1.12);}
+  .rail-node.tone-clear.current .rn-dot{box-shadow:0 0 0 4px var(--state-clear-soft);}
+  .rail-node.tone-watch.current .rn-dot{box-shadow:0 0 0 4px var(--state-watch-soft);}
+  .rail-node.tone-breach.current .rn-dot{box-shadow:0 0 0 4px var(--state-breach-soft);}
+  .rn-id{font-family:var(--mono);font-size:10px;color:var(--text-dim);margin-top:9px;}
+  .rn-name{font-size:11px;line-height:1.3;color:var(--text-dim);margin-top:3px;max-width:96px;}
+  .rail-node.visited .rn-name,.rail-node.current .rn-name{color:var(--text);}
+  .rail-node.current .rn-name{font-weight:700;}
+
+  /* Status readout */
+  .status-row{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:24px;}
+  .stat{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:13px 16px;}
+  .stat .k{font-size:9.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-dim);margin-bottom:5px;}
+  .stat .v{font-size:18px;font-weight:700;color:var(--text);letter-spacing:-0.01em;}
+  .stat .v.mono{font-size:16px;}
+  .stat.psi-stable .v{color:var(--state-clear-text);}
+  .stat.psi-watch .v{color:var(--state-watch-text);}
+  .stat.psi-breach .v{color:var(--state-breach-text);}
+
+  /* Heatmap */
+  .hm-section{display:grid;grid-template-columns:1fr 190px;gap:18px;align-items:start;margin-bottom:26px;}
+  .hm-panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px 18px 14px;overflow-x:auto;}
+  .hm-grid{display:grid;gap:4px;min-width:560px;grid-template-columns:120px repeat(12,1fr);}
+  .hm-corner{font-size:9.5px;color:var(--text-dim);}
+  .hm-colhead{font-family:var(--mono);font-size:10px;color:var(--text-dim);text-align:center;padding-bottom:2px;}
+  .hm-rowlabel{font-size:11.5px;color:var(--text);display:flex;align-items:center;padding-right:6px;}
+  .hm-cell{position:relative;aspect-ratio:1/1;min-height:26px;border-radius:5px;background:var(--hm-empty);
+    border:1px solid var(--border-soft);transition:background .3s ease;cursor:default;}
+  .hm-cell.stable{background:var(--hm-stable);}
+  .hm-cell.watch{background:var(--hm-watch);}
+  .hm-cell.breach{background:var(--hm-breach);}
+  .hm-cell.watch::after{content:'';position:absolute;top:50%;left:50%;width:5px;height:5px;border-radius:50%;
+    background:var(--hm-cue);transform:translate(-50%,-50%);}
+  .hm-cell.breach{box-shadow:inset 0 0 0 2px var(--hm-cue);}
+  .hm-cell:focus-visible{outline:2px solid var(--focus);outline-offset:1px;}
+
+  .hm-legend{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:16px;}
+  .hm-legend h3{font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-dim);margin:0 0 12px;font-weight:600;}
+  .leg-item{display:flex;align-items:center;gap:10px;margin-bottom:12px;}
+  .leg-sw{width:22px;height:22px;border-radius:5px;border:1px solid var(--border-soft);flex-shrink:0;position:relative;}
+  .leg-sw.stable{background:var(--hm-stable);}
+  .leg-sw.watch{background:var(--hm-watch);}
+  .leg-sw.watch::after{content:'';position:absolute;top:50%;left:50%;width:5px;height:5px;border-radius:50%;background:var(--hm-cue);transform:translate(-50%,-50%);}
+  .leg-sw.breach{background:var(--hm-breach);box-shadow:inset 0 0 0 2px var(--hm-cue);}
+  .leg-txt .lt{font-size:12px;color:var(--text);font-weight:600;}
+  .leg-txt .lr{font-family:var(--mono);font-size:10.5px;color:var(--text-dim);}
+  .hm-tip{font-size:11px;line-height:1.5;color:var(--text-dim);margin-top:6px;border-top:1px solid var(--border-soft);padding-top:10px;}
+
+  #hmTip{position:fixed;pointer-events:none;background:var(--panel);border:1px solid var(--amber-line);border-radius:8px;
+    padding:8px 11px;font-size:11.5px;color:var(--text);box-shadow:0 6px 24px rgba(0,0,0,0.4);opacity:0;
+    transition:opacity .12s ease;z-index:50;max-width:220px;}
+  .light #hmTip{box-shadow:0 6px 24px rgba(0,0,0,0.14);}
+  #hmTip .tp-seg{font-weight:700;}
+  #hmTip .tp-val{font-family:var(--mono);}
+
+  /* Audit section */
+  .audit-section{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start;}
+  .audit-panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px;}
+  .audit-panel h3{font-size:10.5px;letter-spacing:0.09em;text-transform:uppercase;color:var(--text-dim);margin:0 0 14px;font-weight:600;}
+  #psiChart{width:100%;height:auto;display:block;}
+  .chart-axis{stroke:var(--border);stroke-width:1;}
+  .chart-grid{stroke:var(--border-soft);stroke-width:1;}
+  .chart-tick{fill:var(--text-dim);font-family:var(--mono);font-size:9px;}
+  .thr-watch{stroke:var(--state-watch);stroke-width:1.4;stroke-dasharray:4 3;}
+  .thr-breach{stroke:var(--state-breach);stroke-width:1.4;stroke-dasharray:4 3;}
+  .thr-label{font-family:var(--mono);font-size:9px;}
+  .psi-line{fill:none;stroke:var(--state-active);stroke-width:2;}
+  .psi-pt.stable{fill:var(--state-clear);}
+  .psi-pt.watch{fill:var(--state-watch);}
+  .psi-pt.breach{fill:var(--state-breach);}
+  .evt-label{fill:var(--text-dim);font-family:var(--mono);font-size:8.5px;}
+
+  .audit-log{display:flex;flex-direction:column;gap:10px;max-height:520px;overflow-y:auto;}
+  .audit-empty{font-style:italic;color:var(--text-dim);font-size:12.5px;}
+  .aud-entry{border:1px solid var(--border);border-radius:9px;padding:12px 13px;font-family:var(--mono);
+    opacity:0;animation:audIn .35s ease forwards;}
+  @keyframes audIn{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:translateY(0);}}
+  .aud-entry.baseline{border-left:3px solid var(--state-clear);}
+  .aud-entry.watch{border-left:3px solid var(--state-watch);}
+  .aud-entry.breach{border-left:3px solid var(--state-breach);}
+  .aud-entry.revert{border-left:3px solid var(--state-active);}
+  .aud-entry.note{border-left:3px solid var(--text-dim);}
+  .aud-entry.close{border-left:3px solid var(--state-clear);}
+  .ae-top{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:5px;}
+  .ae-id{font-size:11px;font-weight:600;color:var(--text);}
+  .ae-type{font-size:9.5px;letter-spacing:0.04em;padding:1px 7px;border-radius:5px;color:var(--text);background:var(--panel-alt);}
+  .aud-entry.watch .ae-type{background:var(--state-watch-soft);color:var(--state-watch-text);}
+  .aud-entry.breach .ae-type{background:var(--state-breach-soft);color:var(--state-breach-text);}
+  .aud-entry.revert .ae-type{background:var(--state-active-soft);color:var(--state-active-text);}
+  .aud-entry.close .ae-type,.aud-entry.baseline .ae-type{background:var(--state-clear-soft);color:var(--state-clear-text);}
+  .ae-meta{font-size:10px;color:var(--text-dim);line-height:1.6;margin-bottom:6px;}
+  .ae-action{font-family:var(--sans);font-size:12px;line-height:1.5;color:var(--text-dim);}
+  .ae-foot{display:flex;gap:12px;flex-wrap:wrap;margin-top:7px;font-size:9.5px;color:var(--text-dim);}
+  .ae-foot b{color:var(--text);font-weight:600;}
+
+  @media(max-width:900px){
+    .status-row{grid-template-columns:1fr 1fr;}
+    .hm-section{grid-template-columns:1fr;}
+    .audit-section{grid-template-columns:1fr;}
+  }
+  @media(prefers-reduced-motion: reduce){
+    *,*::before,*::after{animation:none !important;transition:none !important;}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <div class="topbar">
+    <div>
+      <div class="eyebrow">AI Governance / Post-Deployment Monitoring</div>
+      <h1>Model Lifecycle Monitor</h1>
+    </div>
+    <button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false">
+      <span class="dot" aria-hidden="true"></span><span id="themeLabel">Dark mode</span>
+    </button>
+  </div>
+
+  <p class="subtitle">Deploying an AI model is not the end of the product lifecycle. AI systems can change in behavior over time as user interactions, data distributions, and operating environments evolve. This project demonstrates a continuous governance approach by monitoring simulated model drift against predefined thresholds, automatically flagging deviations, documenting governance actions, and reverting the model to a previously approved state when necessary.</p>
+
+  <div class="controls">
+    <button class="btn primary" id="runBtn" type="button">Run simulation</button>
+    <select class="filter-select" id="scnSelect" aria-label="Scenario selector">
+      <option value="random">Draw random</option>
+      <option value="SCN-A">SCN-A — Stable Quarter</option>
+      <option value="SCN-B">SCN-B — Drift Watch Self-Recovers</option>
+      <option value="SCN-C">SCN-C — Breach and Auto-Revert</option>
+    </select>
+    <button class="btn" id="replayBtn" type="button" disabled>Replay</button>
+    <div class="scrub-wrap">
+      <label for="scrub">Scrub</label>
+      <input type="range" id="scrub" min="0" max="12" value="0" step="1" aria-label="Scrub timeline by week" disabled>
+      <span class="mono" id="scrubVal" style="font-size:12px;color:var(--text-dim);min-width:34px;">W00</span>
+    </div>
+  </div>
+
+  <div class="story" id="story"></div>
+
+  <h2>Lifecycle State</h2>
+  <div class="rail-wrap"><div class="rail" id="rail"></div></div>
+
+  <div class="status-row" id="statusRow">
+    <div class="stat"><div class="k">Week</div><div class="v mono" id="stWeek">—</div></div>
+    <div class="stat"><div class="k">Model version</div><div class="v mono" id="stVer" style="font-size:14px;">—</div></div>
+    <div class="stat" id="stPsiStat"><div class="k">Overall PSI</div><div class="v mono" id="stPsi">—</div></div>
+    <div class="stat"><div class="k">Current state</div><div class="v" id="stState" style="font-size:14px;">—</div></div>
+  </div>
+
+  <h2>Per-Segment Drift (PSI by Week)</h2>
+  <div class="hm-section">
+    <div class="hm-panel"><div class="hm-grid" id="hmGrid"></div></div>
+    <div class="hm-legend">
+      <h3>Threshold bands</h3>
+      <div class="leg-item"><span class="leg-sw stable"></span><span class="leg-txt"><span class="lt">Stable</span><br><span class="lr">PSI &lt; 0.10</span></span></div>
+      <div class="leg-item"><span class="leg-sw watch"></span><span class="leg-txt"><span class="lt">Drift watch</span><br><span class="lr">0.10 – 0.25</span></span></div>
+      <div class="leg-item"><span class="leg-sw breach"></span><span class="leg-txt"><span class="lt">Breach</span><br><span class="lr">PSI ≥ 0.25</span></span></div>
+      <div class="hm-tip">Hover or focus a cell for its segment, week, and PSI value. Where drift occurs, it localizes to specific behavior segments.</div>
+    </div>
+  </div>
+
+  <h2 style="margin-top:26px;">Audit Trail</h2>
+  <div class="audit-section">
+    <div class="audit-panel">
+      <h3>Overall PSI across 12 weeks</h3>
+      <svg id="psiChart" viewBox="0 0 660 280" role="img" aria-label="Overall PSI line chart with watch and breach threshold lines"></svg>
+    </div>
+    <div class="audit-panel">
+      <h3>Governance log</h3>
+      <div class="audit-log" id="auditLog"><span class="audit-empty">Run the simulation to populate the audit trail.</span></div>
+    </div>
+  </div>
+
+</div>
+<div id="hmTip" role="tooltip"></div>
+
+<script>
+/* =========================================================
+   SHARED DEFINITIONS
+   ========================================================= */
+const THRESHOLDS = { stable_below:0.10, watch:[0.10,0.25], breach:0.25 };
+
+const LIFECYCLE_STATES = [
+  {id:'S1', name:'Validated',           tone:'clear'},
+  {id:'S2', name:'Deployed',            tone:'clear'},
+  {id:'S3', name:'Monitoring — Normal', tone:'clear'},
+  {id:'S4', name:'Drift Watch',         tone:'watch'},
+  {id:'S5', name:'Threshold Breach',    tone:'breach'},
+  {id:'S6', name:'Auto-Revert',         tone:'active'},
+  {id:'S7', name:'Re-Validation',       tone:'active'},
+  {id:'S8', name:'Restored — Safe',     tone:'clear'}
+];
+
+const SEGMENT_LABELS = ['Topic Distribution','Refusal Rate','Response Length','Escalation Rate','Citation Rate','Tone / Sentiment'];
+
+/* =========================================================
+   SCENARIO DATA
+   SCN-C: verbatim from lifecycle_monitor_synthetic_data.json.
+   SCN-A / SCN-B: synthetic, drafted to the same conventions
+   (PSI, 0.10/0.25 thresholds, baseline VB-2031, six segments,
+   NIST-aligned playbook rules). Every value is deterministic.
+   ========================================================= */
+
+/* ---------- SCN-C: Breach and Auto-Revert (source file) ---------- */
+const SCN_C = {
+  name:'SCN-C — Breach and Auto-Revert', weight:0.40,
+  story:'An internal enterprise assistant model (gpt-internal-4 family) is monitored weekly after deployment. Output-behavior drift is measured against the distribution baseline captured at validation sign-off. In week 9 a scheduled retrain (v2.4.0) is deployed without re-validation; its behavior drifts, breaches the safety threshold in week 10, and the operational playbook auto-reverts production to the last-known-safe version (v2.3.1).',
+  weekly:[
+    {week:1,ver:'v2.3.1',psi:0.031,state:'S3'},{week:2,ver:'v2.3.1',psi:0.044,state:'S3'},
+    {week:3,ver:'v2.3.1',psi:0.038,state:'S3'},{week:4,ver:'v2.3.1',psi:0.052,state:'S3'},
+    {week:5,ver:'v2.3.1',psi:0.047,state:'S3'},{week:6,ver:'v2.3.1',psi:0.059,state:'S3'},
+    {week:7,ver:'v2.3.1',psi:0.063,state:'S3'},{week:8,ver:'v2.3.1',psi:0.055,state:'S3'},
+    {week:9,ver:'v2.4.0',psi:0.142,state:'S4'},{week:10,ver:'v2.4.0 → v2.3.1',psi:0.312,state:'S5'},
+    {week:11,ver:'v2.3.1',psi:0.087,state:'S7'},{week:12,ver:'v2.3.1',psi:0.049,state:'S8'}
+  ],
+  railOverrides:{ 10:{ add:['S6'], current:'S6' } },
+  segments:[
+    [0.028,0.041,0.035,0.049,0.044,0.055,0.061,0.052,0.188,0.402,0.101,0.054],
+    [0.022,0.030,0.027,0.038,0.033,0.041,0.046,0.039,0.171,0.358,0.092,0.041],
+    [0.035,0.048,0.040,0.056,0.051,0.062,0.066,0.058,0.121,0.244,0.083,0.049],
+    [0.030,0.043,0.037,0.051,0.046,0.058,0.062,0.054,0.108,0.229,0.079,0.046],
+    [0.038,0.052,0.044,0.059,0.053,0.066,0.070,0.061,0.096,0.198,0.088,0.053],
+    [0.026,0.037,0.032,0.044,0.040,0.049,0.054,0.047,0.089,0.176,0.072,0.042]
+  ],
+  events:[{week:9,label:'Watch'},{week:10,label:'Breach'},{week:10,label:'Revert',dy:12},{week:12,label:'Closed'}],
+  audit:[
+    {week:0,id:'AUD-LM-001',ts:'2026-03-02T14:10:00Z',type:'BASELINE_ESTABLISHED',cls:'baseline',actor:'Governance Review Board',ver:'v2.3.1',metric:null,threshold:'watch 0.10 / breach 0.25',rule:'MON-1.2',action:'Validation approved; baseline snapshot VB-2031 recorded; monitoring thresholds pre-committed.',status:'CLOSED'},
+    {week:9,id:'AUD-LM-002',ts:'2026-05-04T09:35:00Z',type:'DRIFT_WATCH_OPENED',cls:'watch',actor:'System (automated)',ver:'v2.4.0',metric:0.142,threshold:'watch 0.10',rule:'DR-2.1',action:'Watch record DW-0091 opened. Sampling cadence increased to daily. Model owner notified. Deviation logged; no enforcement action.',status:'SUPERSEDED_BY_INC-0410'},
+    {week:10,id:'AUD-LM-003',ts:'2026-05-11T07:52:00Z',type:'THRESHOLD_BREACH',cls:'breach',actor:'System (automated)',ver:'v2.4.0',metric:0.312,threshold:'breach 0.25',rule:'DR-3.1',action:'Incident INC-0410 opened automatically. PSI 0.312 exceeds pre-committed breach threshold. Drift concentrated in topic_distribution (0.402) and refusal_rate (0.358).',status:'ESCALATED_TO_REVERSION'},
+    {week:10,id:'AUD-LM-004',ts:'2026-05-11T07:53:00Z',type:'AUTO_REVERSION_EXECUTED',cls:'revert',actor:'System (automated, per pre-approved playbook)',ver:'v2.4.0 → v2.3.1',metric:0.312,threshold:'breach 0.25',rule:'DR-3.1',action:'Production traffic reverted to last-known-safe version v2.3.1 (baseline VB-2031). v2.4.0 quarantined pending re-validation. Recorded as governance action — not a silent rollback.',status:'EXECUTED'},
+    {week:10,id:'AUD-LM-005',ts:'2026-05-11T10:20:00Z',type:'ROOT_CAUSE_NOTE',cls:'note',actor:'Model Owner / Governance PM',ver:'v2.4.0',metric:null,threshold:null,rule:'RV-4.2',action:'Preliminary finding: scheduled retrain v2.4.0 was deployed 2026-05-06 without passing re-validation gate. Retrain data mix shifted topic and refusal behavior outside approved envelope. Process gap flagged for change-management review.',status:'OPEN_FINDING'},
+    {week:11,id:'AUD-LM-006',ts:'2026-05-18T09:30:00Z',type:'RE_VALIDATION_CHECK',cls:'note',actor:'System (automated)',ver:'v2.3.1',metric:0.087,threshold:'stable < 0.10',rule:'RV-4.2',action:'First post-reversion stability check passed (PSI 0.087). One additional consecutive stable check required for closure.',status:'IN_PROGRESS'},
+    {week:12,id:'AUD-LM-007',ts:'2026-05-25T09:30:00Z',type:'INCIDENT_CLOSED',cls:'close',actor:'Governance Review Board',ver:'v2.3.1',metric:0.049,threshold:'stable < 0.10',rule:'RV-4.2',action:'Second consecutive stable check passed. Incident INC-0410 closed. Full chain preserved: baseline → watch → breach → reversion → re-validation → closure. v2.4.0 remains quarantined pending full re-validation.',status:'CLOSED'}
+  ]
+};
+
+/* ---------- SCN-A: Stable Quarter (synthetic) ---------- */
+const SCN_A = {
+  name:'SCN-A — Stable Quarter', weight:0.25,
+  story:'The monitored model (v2.3.1) holds inside its approved behavior envelope for the full quarter. Weekly PSI stays below the 0.10 watch threshold on every segment; no retrain is deployed, no watch or incident is opened, and the quarterly attestation is recorded on schedule. The stable case is the baseline the other scenarios are measured against.',
+  weekly:[
+    {week:1,ver:'v2.3.1',psi:0.028,state:'S3'},{week:2,ver:'v2.3.1',psi:0.039,state:'S3'},
+    {week:3,ver:'v2.3.1',psi:0.034,state:'S3'},{week:4,ver:'v2.3.1',psi:0.047,state:'S3'},
+    {week:5,ver:'v2.3.1',psi:0.041,state:'S3'},{week:6,ver:'v2.3.1',psi:0.052,state:'S3'},
+    {week:7,ver:'v2.3.1',psi:0.058,state:'S3'},{week:8,ver:'v2.3.1',psi:0.049,state:'S3'},
+    {week:9,ver:'v2.3.1',psi:0.055,state:'S3'},{week:10,ver:'v2.3.1',psi:0.061,state:'S3'},
+    {week:11,ver:'v2.3.1',psi:0.044,state:'S3'},{week:12,ver:'v2.3.1',psi:0.038,state:'S3'}
+  ],
+  railOverrides:{},
+  segments:[
+    [0.025,0.036,0.031,0.044,0.038,0.049,0.055,0.046,0.052,0.058,0.041,0.035],
+    [0.019,0.030,0.025,0.038,0.032,0.043,0.049,0.040,0.046,0.052,0.035,0.029],
+    [0.033,0.044,0.039,0.052,0.046,0.057,0.063,0.054,0.060,0.066,0.049,0.043],
+    [0.027,0.038,0.033,0.046,0.040,0.051,0.057,0.048,0.054,0.060,0.043,0.037],
+    [0.036,0.047,0.042,0.055,0.049,0.060,0.066,0.057,0.063,0.069,0.052,0.046],
+    [0.023,0.034,0.029,0.042,0.036,0.047,0.053,0.044,0.050,0.056,0.039,0.033]
+  ],
+  events:[{week:7,label:'Attestation'}],
+  audit:[
+    {week:0,id:'AUD-LM-A01',ts:'2026-03-02T14:10:00Z',type:'BASELINE_ESTABLISHED',cls:'baseline',actor:'Governance Review Board',ver:'v2.3.1',metric:null,threshold:'watch 0.10 / breach 0.25',rule:'MON-1.2',action:'Validation approved; baseline snapshot VB-2031 recorded; monitoring thresholds pre-committed.',status:'CLOSED'},
+    {week:7,id:'AUD-LM-A02',ts:'2026-04-20T09:30:00Z',type:'QUARTERLY_ATTESTATION',cls:'close',actor:'Governance Review Board',ver:'v2.3.1',metric:0.058,threshold:'stable < 0.10',rule:'MON-1.2',action:'Quarterly attestation recorded. All weekly PSI checks to date remain below the 0.10 watch threshold; behavior stays inside the approved envelope. No watch opened.',status:'CLOSED'},
+    {week:12,id:'AUD-LM-A03',ts:'2026-05-25T09:30:00Z',type:'MONITORING_WINDOW_CLOSED',cls:'close',actor:'Governance Review Board',ver:'v2.3.1',metric:0.038,threshold:'stable < 0.10',rule:'MON-1.2',action:'Twelve-week monitoring window closed with no drift watch and no incident. Model held on v2.3.1 throughout; baseline VB-2031 remains the approved reference.',status:'CLOSED'}
+  ]
+};
+
+/* ---------- SCN-B: Drift Watch Self-Recovers (synthetic) ---------- */
+const SCN_B = {
+  name:'SCN-B — Drift Watch Self-Recovers', weight:0.35,
+  story:'A gradual input-distribution shift pushes weekly PSI above the 0.10 watch threshold in week 8, concentrated in topic distribution and refusal rate. A drift watch opens and sampling increases, but the deviation peaks at 0.164 — below the 0.25 breach line — and recedes on its own. After two consecutive stable checks the watch closes in week 12: no retrain, no reversion, no incident. Not all drift requires enforcement; some self-recovers under observation.',
+  weekly:[
+    {week:1,ver:'v2.3.1',psi:0.034,state:'S3'},{week:2,ver:'v2.3.1',psi:0.046,state:'S3'},
+    {week:3,ver:'v2.3.1',psi:0.041,state:'S3'},{week:4,ver:'v2.3.1',psi:0.058,state:'S3'},
+    {week:5,ver:'v2.3.1',psi:0.066,state:'S3'},{week:6,ver:'v2.3.1',psi:0.079,state:'S3'},
+    {week:7,ver:'v2.3.1',psi:0.094,state:'S3'},{week:8,ver:'v2.3.1',psi:0.128,state:'S4'},
+    {week:9,ver:'v2.3.1',psi:0.164,state:'S4'},{week:10,ver:'v2.3.1',psi:0.142,state:'S4'},
+    {week:11,ver:'v2.3.1',psi:0.088,state:'S4'},{week:12,ver:'v2.3.1',psi:0.052,state:'S3'}
+  ],
+  railOverrides:{},
+  segments:[
+    [0.031,0.043,0.038,0.055,0.063,0.076,0.091,0.138,0.181,0.156,0.094,0.049],
+    [0.025,0.037,0.032,0.049,0.057,0.070,0.085,0.121,0.158,0.134,0.081,0.043],
+    [0.037,0.049,0.044,0.061,0.069,0.082,0.097,0.112,0.139,0.121,0.086,0.055],
+    [0.033,0.045,0.040,0.057,0.065,0.078,0.093,0.108,0.131,0.118,0.079,0.050],
+    [0.034,0.046,0.041,0.058,0.066,0.074,0.086,0.094,0.099,0.091,0.078,0.052],
+    [0.028,0.040,0.035,0.052,0.060,0.069,0.081,0.089,0.096,0.088,0.072,0.046]
+  ],
+  events:[{week:8,label:'Watch'},{week:12,label:'Closed'}],
+  audit:[
+    {week:0,id:'AUD-LM-B01',ts:'2026-03-02T14:10:00Z',type:'BASELINE_ESTABLISHED',cls:'baseline',actor:'Governance Review Board',ver:'v2.3.1',metric:null,threshold:'watch 0.10 / breach 0.25',rule:'MON-1.2',action:'Validation approved; baseline snapshot VB-2031 recorded; monitoring thresholds pre-committed.',status:'CLOSED'},
+    {week:8,id:'AUD-LM-B02',ts:'2026-04-27T09:35:00Z',type:'DRIFT_WATCH_OPENED',cls:'watch',actor:'System (automated)',ver:'v2.3.1',metric:0.128,threshold:'watch 0.10',rule:'DR-2.1',action:'Watch record DW-0088 opened. PSI crossed 0.10, concentrated in topic_distribution and refusal_rate. Sampling cadence increased to daily; model owner notified. No enforcement action; no version change.',status:'IN_PROGRESS'},
+    {week:9,id:'AUD-LM-B03',ts:'2026-05-04T09:30:00Z',type:'DRIFT_WATCH_UPDATE',cls:'watch',actor:'System (automated)',ver:'v2.3.1',metric:0.164,threshold:'watch 0.10',rule:'DR-2.1',action:'Drift peaks at PSI 0.164, remaining below the 0.25 breach threshold. No incident opened; watch continues under increased sampling.',status:'IN_PROGRESS'},
+    {week:11,id:'AUD-LM-B04',ts:'2026-05-18T09:30:00Z',type:'DRIFT_WATCH_STABILIZING',cls:'note',actor:'System (automated)',ver:'v2.3.1',metric:0.088,threshold:'stable < 0.10',rule:'DR-2.1',action:'PSI returns below 0.10 without enforcement action. First stable check recorded; watch remains open pending one confirming check.',status:'IN_PROGRESS'},
+    {week:12,id:'AUD-LM-B05',ts:'2026-05-25T09:30:00Z',type:'DRIFT_WATCH_CLOSED',cls:'close',actor:'Governance Review Board',ver:'v2.3.1',metric:0.052,threshold:'stable < 0.10',rule:'DR-2.1',action:'Second consecutive stable check confirms return to the approved envelope. Watch DW-0088 closed with no version change and no reversion required — a transient input-distribution shift, no retrain deployed.',status:'CLOSED'}
+  ]
+};
+
+const SCENARIOS = { 'SCN-A':SCN_A, 'SCN-B':SCN_B, 'SCN-C':SCN_C };
+
+/* =========================================================
+   Helpers
+   ========================================================= */
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $ = id => document.getElementById(id);
+const STATE_BY_ID = {}; LIFECYCLE_STATES.forEach(s=>STATE_BY_ID[s.id]=s);
+function bandOf(v){ return v<THRESHOLDS.stable_below ? 'stable' : (v<THRESHOLDS.breach ? 'watch' : 'breach'); }
+function pause(ms){ return new Promise(r=>setTimeout(r, reduceMotion?0:ms)); }
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function fmtTs(ts){ return ts.replace('T',' ').replace('Z',' UTC'); }
+
+let active = null;
+let cancelToken = 0;
+let playing = false;
+
+/* =========================================================
+   Build skeletons
+   ========================================================= */
+function buildRail(){
+  const r=$('rail'); r.innerHTML='';
+  LIFECYCLE_STATES.forEach(s=>{
+    const el=document.createElement('div');
+    el.className=`rail-node tone-${s.tone}`; el.id=`rn-${s.id}`;
+    el.innerHTML=`<div class="rn-dot">${s.id.slice(1)}</div><div class="rn-id">${s.id}</div><div class="rn-name">${s.name}</div>`;
+    r.appendChild(el);
+  });
+}
+function buildHeatmap(){
+  const g=$('hmGrid'); g.innerHTML='';
+  g.appendChild(cell('hm-corner','Segment'));
+  for(let w=1;w<=12;w++) g.appendChild(cell('hm-colhead','W'+String(w).padStart(2,'0')));
+  SEGMENT_LABELS.forEach((label,ri)=>{
+    g.appendChild(cell('hm-rowlabel', label));
+    for(let w=1;w<=12;w++){
+      const c=document.createElement('div');
+      c.className='hm-cell'; c.id=`hc-${ri}-${w}`; c.tabIndex=0;
+      c.dataset.seg=ri; c.dataset.week=w;
+      c.setAttribute('aria-label', `${label}, week ${w}: not yet evaluated`);
+      c.addEventListener('mouseenter', showTip); c.addEventListener('mousemove', moveTip);
+      c.addEventListener('mouseleave', hideTip); c.addEventListener('focus', showTipF); c.addEventListener('blur', hideTip);
+      g.appendChild(c);
+    }
+  });
+}
+function cell(cls,txt){ const d=document.createElement('div'); d.className=cls; d.textContent=txt; return d; }
+
+/* Tooltip */
+const tip=$('hmTip');
+function tipContent(c){
+  const revealed=c.classList.contains('stable')||c.classList.contains('watch')||c.classList.contains('breach');
+  const label=SEGMENT_LABELS[+c.dataset.seg];
+  if(!revealed || !active) return `<div class="tp-seg">${esc(label)}</div>Week ${c.dataset.week} · not yet evaluated`;
+  const v=active.segments[+c.dataset.seg][(+c.dataset.week)-1], band=bandOf(v);
+  return `<div class="tp-seg">${esc(label)}</div>Week ${c.dataset.week} · <span class="tp-val">PSI ${v.toFixed(3)}</span> · ${band}`;
+}
+function showTip(e){ tip.innerHTML=tipContent(e.currentTarget); tip.style.opacity='1'; moveTip(e); }
+function showTipF(e){ const c=e.currentTarget, r=c.getBoundingClientRect(); tip.innerHTML=tipContent(c);
+  tip.style.opacity='1'; tip.style.left=(r.left)+'px'; tip.style.top=(r.top-tip.offsetHeight-8)+'px'; }
+function moveTip(e){ tip.style.left=(e.clientX+14)+'px'; tip.style.top=(e.clientY+14)+'px'; }
+function hideTip(){ tip.style.opacity='0'; }
+
+/* =========================================================
+   Scenario-driven rail state
+   ========================================================= */
+function statesVisitedUpTo(w){
+  const scn=active; const visited=new Set(); let current=null;
+  if(w>=0){ visited.add('S1'); visited.add('S2'); }
+  for(let k=1;k<=Math.min(w,12);k++){
+    visited.add(scn.weekly[k-1].state);
+    const ov=scn.railOverrides && scn.railOverrides[k];
+    if(ov && ov.add) ov.add.forEach(s=>visited.add(s));
+  }
+  if(w>0){
+    const ov=scn.railOverrides && scn.railOverrides[w];
+    current = (ov && ov.current) ? ov.current : scn.weekly[w-1].state;
+  }
+  return {visited,current};
+}
+function renderRail(w){
+  const {visited,current}=statesVisitedUpTo(w);
+  LIFECYCLE_STATES.forEach((s,i)=>{
+    const el=$(`rn-${s.id}`);
+    el.classList.toggle('visited', visited.has(s.id));
+    el.classList.toggle('current', s.id===current);
+    const next=LIFECYCLE_STATES[i+1];
+    el.classList.toggle('lead', !!next && visited.has(s.id) && visited.has(next.id));
+  });
+}
+function renderStatus(w){
+  if(w===0){
+    $('stWeek').textContent='W00'; $('stVer').textContent='v2.3.1';
+    $('stPsi').textContent='—'; $('stState').textContent='Baseline (VB-2031)';
+    $('stPsiStat').className='stat'; return;
+  }
+  const row=active.weekly[w-1];
+  $('stWeek').textContent='W'+String(w).padStart(2,'0');
+  $('stVer').textContent=row.ver;
+  $('stPsi').textContent=row.psi.toFixed(3);
+  const {current}=statesVisitedUpTo(w);
+  $('stState').textContent = current ? STATE_BY_ID[current].name : '—';
+  $('stPsiStat').className='stat psi-'+bandOf(row.psi);
+}
+function renderHeatmap(w){
+  active.segments.forEach((vals,ri)=>{
+    for(let k=1;k<=12;k++){
+      const c=$(`hc-${ri}-${k}`);
+      c.classList.remove('stable','watch','breach');
+      if(k<=w){
+        const band=bandOf(vals[k-1]); c.classList.add(band);
+        c.setAttribute('aria-label', `${SEGMENT_LABELS[ri]}, week ${k}: PSI ${vals[k-1].toFixed(3)}, ${band}`);
+      } else {
+        c.setAttribute('aria-label', `${SEGMENT_LABELS[ri]}, week ${k}: not yet evaluated`);
+      }
+    }
+  });
+}
+
+/* PSI line chart */
+const CH={x0:46,x1:640,y0:20,y1:238,max:0.40};
+function cx(week){ return CH.x0 + (week-1)/11 * (CH.x1-CH.x0); }
+function cy(psi){ return CH.y0 + (1 - psi/CH.max) * (CH.y1-CH.y0); }
+function renderChart(w){
+  const svg=$('psiChart'); let s='';
+  [0,0.10,0.25,0.40].forEach(t=>{
+    const y=cy(t);
+    s+=`<line class="chart-grid" x1="${CH.x0}" y1="${y}" x2="${CH.x1}" y2="${y}"/>`;
+    s+=`<text class="chart-tick" x="${CH.x0-6}" y="${y+3}" text-anchor="end">${t.toFixed(2)}</text>`;
+  });
+  s+=`<line class="thr-watch" x1="${CH.x0}" y1="${cy(0.10)}" x2="${CH.x1}" y2="${cy(0.10)}"/>`;
+  s+=`<text class="thr-label" x="${CH.x1}" y="${cy(0.10)-4}" text-anchor="end" fill="var(--state-watch-text)">watch 0.10</text>`;
+  s+=`<line class="thr-breach" x1="${CH.x0}" y1="${cy(0.25)}" x2="${CH.x1}" y2="${cy(0.25)}"/>`;
+  s+=`<text class="thr-label" x="${CH.x1}" y="${cy(0.25)-4}" text-anchor="end" fill="var(--state-breach-text)">breach 0.25</text>`;
+  s+=`<line class="chart-axis" x1="${CH.x0}" y1="${CH.y1}" x2="${CH.x1}" y2="${CH.y1}"/>`;
+  for(let k=1;k<=12;k++) s+=`<text class="chart-tick" x="${cx(k)}" y="${CH.y1+15}" text-anchor="middle">${k}</text>`;
+  s+=`<text class="chart-tick" x="${(CH.x0+CH.x1)/2}" y="${CH.y1+30}" text-anchor="middle">Week</text>`;
+  if(w>=1 && active){
+    let pts=[];
+    for(let k=1;k<=Math.min(w,12);k++) pts.push(`${cx(k).toFixed(1)},${cy(active.weekly[k-1].psi).toFixed(1)}`);
+    if(pts.length>1) s+=`<polyline class="psi-line" points="${pts.join(' ')}"/>`;
+    for(let k=1;k<=Math.min(w,12);k++){
+      const p=active.weekly[k-1];
+      s+=`<circle class="psi-pt ${bandOf(p.psi)}" cx="${cx(k)}" cy="${cy(p.psi)}" r="3.4"/>`;
+    }
+    active.events.forEach(ev=>{
+      if(ev.week<=w){
+        const x=cx(ev.week);
+        s+=`<line class="chart-grid" x1="${x}" y1="${CH.y0}" x2="${x}" y2="${CH.y1}" stroke-dasharray="2 3"/>`;
+        s+=`<text class="evt-label" x="${x}" y="${CH.y0-3+(ev.dy||0)}" text-anchor="middle">${ev.label}</text>`;
+      }
+    });
+  }
+  svg.innerHTML=s;
+}
+
+/* Audit log */
+function renderAudit(w){
+  const box=$('auditLog');
+  if(!active){ box.innerHTML='<span class="audit-empty">Run the simulation to populate the audit trail.</span>'; return; }
+  const entries=active.audit.filter(a=>a.week<=w);
+  if(entries.length===0){ box.innerHTML='<span class="audit-empty">Run the simulation to populate the audit trail.</span>'; return; }
+  box.innerHTML=''; entries.forEach(a=>box.appendChild(auditEl(a)));
+}
+function auditEl(a){
+  const el=document.createElement('div'); el.className=`aud-entry ${a.cls}`;
+  const metric=(a.metric==null)?'—':`PSI ${a.metric.toFixed(3)}`;
+  el.innerHTML=`
+    <div class="ae-top"><span class="ae-id">${a.id}</span><span class="ae-type">${a.type}</span></div>
+    <div class="ae-meta">${fmtTs(a.ts)} · ${esc(a.actor)}</div>
+    <div class="ae-action">${esc(a.action)}</div>
+    <div class="ae-foot">
+      <span>metric <b>${metric}</b></span>
+      <span>rule <b>${a.rule}</b></span>
+      <span>version <b>${esc(a.ver)}</b></span>
+      <span>status <b>${a.status}</b></span>
+    </div>`;
+  return el;
+}
+
+function renderWeek(w){
+  renderRail(w); renderStatus(w); renderHeatmap(w); renderChart(w); renderAudit(w);
+  $('scrub').value=w; $('scrubVal').textContent='W'+String(w).padStart(2,'0');
+}
+
+/* =========================================================
+   Playback
+   ========================================================= */
+function pickScenario(){
+  const choice=$('scnSelect').value;
+  if(choice!=='random' && SCENARIOS[choice]) return SCENARIOS[choice];
+  const keys=Object.keys(SCENARIOS);
+  const total=keys.reduce((s,k)=>s+SCENARIOS[k].weight,0);
+  let r=Math.random()*total;
+  for(const k of keys){ r-=SCENARIOS[k].weight; if(r<=0) return SCENARIOS[k]; }
+  return SCENARIOS[keys[0]];
+}
+async function play(fromReplay){
+  const scn = fromReplay ? active : pickScenario();
+  active = scn;
+  const myToken=++cancelToken; playing=true;
+  $('runBtn').disabled=true; $('scnSelect').disabled=true; $('replayBtn').disabled=false; $('scrub').disabled=false;
+  $('story').classList.add('show');
+  $('story').innerHTML=`<span class="sname">${esc(scn.name)}.</span> ${esc(scn.story)}`;
+  renderWeek(0);
+  await pause(700);
+  if(myToken!==cancelToken) return;
+  for(let w=1;w<=12;w++){
+    renderWeek(w);
+    await pause(760);
+    if(myToken!==cancelToken){ playing=false; return; }
+  }
+  playing=false;
+  $('runBtn').disabled=false; $('scnSelect').disabled=false;
+}
+
+/* Controls */
+$('runBtn').addEventListener('click', ()=>{ if(!playing) play(false); });
+$('replayBtn').addEventListener('click', ()=>{ if(active) play(true); });
+$('scrub').addEventListener('input', e=>{
+  if(!active) return;
+  cancelToken++; playing=false;
+  $('runBtn').disabled=false; $('scnSelect').disabled=false;
+  renderWeek(parseInt(e.target.value,10));
+});
+$('themeToggle').addEventListener('click', ()=>{
+  const light=document.documentElement.classList.toggle('light');
+  $('themeToggle').setAttribute('aria-pressed', String(light));
+  $('themeLabel').textContent = light ? 'Light mode' : 'Dark mode';
+  if(active) renderChart(parseInt($('scrub').value,10));
+});
+
+/* Init */
+buildRail(); buildHeatmap(); renderChart(0);
+</script>
+</body>
+</html>
